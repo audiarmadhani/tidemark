@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tidemark</title>
+<link rel="icon" href="data:,">
+<style>
+  :root { --ink: #33302c; --paper: #f7efe0; --shade: #e6d9c0; --sand: #dcbf8c; --sea: #14657f; --red: #b9503d; --table: #aea69c; }
+  html { touch-action: none; overscroll-behavior: none; } dialog { touch-action: pan-y; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: var(--table); color: var(--ink); font: 550 14px/1.4 ui-rounded, "SF Pro Rounded", "Nunito", system-ui, sans-serif; -webkit-user-select: none; user-select: none; }
+  canvas { display: block; touch-action: none; cursor: none; transition: opacity .24s; } canvas.off { cursor: grab; } canvas.turning { cursor: grabbing; }
+  body:not(.ready) canvas, .moving canvas { opacity: 0; }
+  #hud { position: fixed; inset: 0; pointer-events: none; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); } #hud button, #hud dialog, header, #store, #tides { pointer-events: auto; } body:not(.ready) #hud { visibility: hidden; }
+  h1 { margin: 0; font-size: 21px; font-weight: 750; letter-spacing: -0.02em; line-height: 1.1; } h1 small { font-size: 14px; font-weight: 600; letter-spacing: 0; color: #5f584d; margin-left: 6px; }
+  header { position: absolute; left: 24px; top: 24px; width: max-content; max-width: min(400px, 36vw); padding: 12px 18px 13px; border-radius: 14px; background: var(--paper); box-sizing: border-box; } header p { margin: 4px 0 0; font-size: 15px; min-height: 1.4em; } .alarm header { background: #f6d9cd; } .alarm header p { color: #8d2414; font-weight: 700; }
+  button { font: inherit; color: inherit; border: 0; background: var(--paper); border-radius: 10px; padding: 8px 14px; cursor: pointer; transition: background .12s, transform .08s; }
+  button:hover { background: #fffaf0; } button:active:not(:disabled) { transform: translateY(1px); } button:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; box-shadow: 0 0 0 2px var(--paper); } button:disabled { opacity: .45; cursor: default; }
+  #more { position: absolute; right: 24px; top: 24px; display: flex; gap: 2px; padding: 4px; border-radius: 14px; background: var(--paper); } #more button { padding: 8px 12px; white-space: nowrap; } #more button:hover:not(:disabled) { background: var(--shade); } #more [aria-pressed="true"], #more button[aria-pressed="true"]:hover:not(:disabled) { background: var(--ink); color: var(--paper); }
+  #tools { position: absolute; bottom: 24px; left: 50%; transform: translateX(-50%); display: flex; gap: 8px; }
+  #tools button { width: 78px; padding: 9px 0 8px; display: grid; justify-items: center; gap: 2px; border-radius: 14px; }
+  #tools svg { width: 34px; height: 34px; fill: none; stroke: var(--ink); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; } #tools .f { fill: var(--sand); }
+  #tools [aria-pressed="true"] { background: var(--ink); color: var(--paper); } #tools [aria-pressed="true"] svg { stroke: var(--paper); } #tools [aria-pressed="true"] .f { fill: #8b7347; }
+  #tools .short svg { opacity: .35; }
+  #store { position: absolute; left: 24px; bottom: 24px; display: flex; align-items: center; gap: 12px; padding: 10px 18px 10px 12px; border-radius: 14px; background: var(--paper); box-sizing: border-box; min-width: 236px; } #store p { margin: 0; font-variant-numeric: tabular-nums; } #store b { font-weight: 750; }
+  #store.nudge { animation: nudge .36s; } @keyframes nudge { 25% { transform: translateX(-6px); } 60% { transform: translateX(5px); } }
+  #pail svg { width: 54px; display: block; } .tin { fill: #b9503d33; stroke: var(--red); stroke-width: 3; stroke-linejoin: round; } .rim { stroke: var(--red); stroke-width: 5; stroke-linecap: round; } #fill { fill: #d9b67c; transition: transform .2s; }
+  #sea { position: absolute; right: 24px; bottom: 24px; display: flex; align-items: flex-end; gap: 12px; }
+  #tides { background: var(--paper); border-radius: 12px; list-style: none; display: flex; align-items: flex-end; gap: 4px; height: 34px; margin: 0; padding: 8px 10px; } #tides li { height: 100%; display: flex; align-items: flex-end; }
+  #tides li:not(.more):not(:has(button)), #tides button { width: 14px; height: var(--h); padding: 0; border-radius: 4px 4px 2px 2px; background: #14657f44; transition: background-color .3s; } #tides button { width: 20px; } #tides button:hover:not(:disabled) { background-color: #14657f88; } #tides button:disabled { opacity: 1; }
+  #tides .done:not(#x) { background: var(--sea); } #tides .now:not(#x) { background: linear-gradient(var(--sea), var(--sea)) bottom / 100% var(--now, 0%) no-repeat, #14657f44; box-shadow: 0 0 0 2.5px var(--ink); } #tides span { position: absolute; clip-path: inset(50%); }
+  #tides .more { align-items: center; padding: 0 4px 0 6px; font-weight: 750; font-variant-numeric: tabular-nums; }
+  #send { background: var(--sea); color: #fff; font-size: 17px; font-weight: 700; padding: 13px 22px; border-radius: 14px; min-width: 164px; } #send:hover:not(:disabled) { background: #0e5068; } #send:disabled { opacity: 1; background: #47717e; } .over #send { visibility: hidden; }
+  dialog { border: 0; border-radius: 20px; padding: 24px 28px; background: var(--paper); color: var(--ink); box-sizing: border-box; box-shadow: 0 18px 50px #2a201455; } dialog::backdrop { background: #2a241d66; } dialog h2 { margin: 0; font-size: 24px; letter-spacing: -0.01em; line-height: 1.2; } dialog button { background: var(--shade); }
+  #card { position: absolute; inset: auto; left: 50%; bottom: 128px; transform: translateX(-50%); margin: 0; width: min(380px, 88vw); animation: rise .3s ease-out; } @keyframes rise { from { opacity: 0; translate: 0 12px; } }
+  #card p { margin: 8px 0 18px; font-size: 15px; } #card div { display: flex; flex-wrap: wrap; gap: 8px; } #card button:first-child { background: var(--sea); color: #fff; } #card button:first-child:hover { background: #0e5068; }
+  #cheer { position: absolute; left: 50%; top: 24%; translate: -50% 10px; display: grid; justify-items: center; gap: 2px; padding: 14px 30px 15px; border-radius: 18px; background: var(--paper); opacity: 0; transition: opacity .3s, translate .3s; text-align: center; } #cheer.on { opacity: 1; translate: -50% 0; } #cheer b { font-size: 26px; font-weight: 750; letter-spacing: -0.02em; line-height: 1.15; } #cheer span { font-size: 15px; } #cheer span:empty { display: none; }
+  #beaches { width: min(920px, 94vw); max-height: 92vh; overflow: auto; } #beaches ul { list-style: none; margin: 16px 0 18px; padding: 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; } #beaches li { display: grid; }
+  #beaches li button { display: grid; grid-template-rows: auto auto 1fr auto; gap: 2px; padding: 0 0 12px; text-align: left; overflow: hidden; border-radius: 14px; background: #eee3cf; } #beaches li button:hover { background: var(--shade); } #beaches li [aria-current="true"] { box-shadow: 0 0 0 3px var(--ink); }
+  #beaches img, #beaches li button > i { width: 100%; height: auto; aspect-ratio: 8 / 5; object-fit: cover; display: block; background: var(--shade); margin-bottom: 8px; } #beaches b { font-size: 16px; font-weight: 750; } #beaches b, #beaches span { padding: 0 14px; } #beaches .pips { display: flex; gap: 4px; margin-top: 8px; } .pips i { width: 16px; height: 7px; border-radius: 4px; background: #14657f33; } .pips .on { background: var(--sea); }
+  #halt { width: min(380px, 88vw); } #halt p { margin: 8px 0 18px; }
+  #help-title { outline: none; } #help { width: min(480px, 92vw); max-height: 92vh; overflow: auto; } #help p { margin: 8px 0 18px; } #help dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 18px; margin: 12px 0 20px; } #help dt { font-weight: 750; } #help dd { margin: 0; } .fingers { display: none !important; }
+  #wait { position: fixed; inset: 0; margin: 0; display: grid; place-content: center; font-size: 26px; font-weight: 750; letter-spacing: -0.02em; color: #f7efe0; transition: opacity .3s; pointer-events: none; } .ready #wait, body:has(#sorry) #wait { opacity: 0; }
+  #sorry { position: fixed; inset: 0; display: grid; place-content: center; text-align: center; padding: 24px; font-size: 17px; }
+  @media (pointer: coarse) { .keys { display: none !important; } .fingers { display: grid !important; } }
+  @media (max-width: 1180px) { header { top: 80px; max-width: min(400px, 60vw); } #tools button { width: 66px; } #tools { bottom: 108px; } #card { left: auto; right: 24px; bottom: 108px; transform: none; } }
+  @media (max-width: 700px) {
+    header { left: 12px; top: 66px; max-width: calc(100vw - 24px); padding: 9px 14px 10px; } header p { font-size: 14px; } #more { left: 12px; right: 12px; top: 12px; justify-content: space-between; gap: 0; } #more button { padding: 9px 7px; font-size: 13px; }
+    #store { min-width: 0; left: 12px; bottom: 12px; padding: 8px 12px 8px 8px; gap: 8px; font-size: 13px; } #pail svg { width: 38px; } #sea { right: 12px; bottom: 12px; flex-direction: column; gap: 6px; } #send { min-width: 0; font-size: 15px; padding: 12px 14px; } #tides { height: 26px; }
+    #tools { bottom: 112px; gap: 6px; } #card { left: 50%; right: auto; transform: translateX(-50%); bottom: 12px; padding: 18px 20px; } .over :is(#store, #sea, #tools) { visibility: hidden; } #beaches ul { grid-template-columns: repeat(2, 1fr); } dialog { padding: 18px; } #cheer { width: max-content; max-width: 80vw; box-sizing: border-box; }
+  }
+  @media (max-height: 620px) and (min-width: 701px) { #tools { bottom: 24px; } #tools span { display: none; } #tools button { width: 54px; } #store svg { width: 40px; } }
+  @media (max-height: 620px) and (min-width: 701px) and (max-width: 1180px) { #sea { flex-direction: column; align-items: flex-end; gap: 8px; } header { top: 24px; max-width: 270px; } #cheer { top: auto; bottom: 96px; } #card { left: auto; right: 24px; top: 80px; bottom: auto; transform: none; width: 320px; } }
+  @media (max-height: 460px) and (min-width: 701px) {
+    header { left: 12px; top: 12px; max-width: 250px; padding: 8px 12px 9px; } header h1 { font-size: 16px; } header p { font-size: 13px; line-height: 1.3; } #more { right: 12px; top: 12px; } #more button { padding: 6px 8px; font-size: 13px; }
+    #store { min-width: 0; left: 12px; bottom: 12px; padding: 6px 12px 6px 8px; font-size: 13px; } #store svg { width: 32px; } #tools { bottom: 12px; } #sea { right: 12px; bottom: 12px; } #send { min-width: 0; padding: 10px 14px; font-size: 15px; } #tides { height: 24px; } #card { right: 12px; top: 72px; width: 344px; } #cheer { bottom: 76px; }
+  }
+  @media (max-width: 380px) { #more button { padding: 9px 4px; } }
+  @media (pointer: coarse) { #send, #more button, dialog button { min-height: 44px; } #more button { min-width: 36px; } #tides:has(button) { gap: 2px; } #tides button { width: 34px; position: relative; } #tides button::after { content: ""; position: absolute; left: 0; right: 0; bottom: -8px; height: 44px; } }
+  @media (prefers-reduced-motion: reduce) { *, ::backdrop { transition: none !important; animation: none !important; } }
+</style>
+</head>
+<body>
+<p id="wait">Tidemark</p>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>

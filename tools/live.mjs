@@ -1,0 +1,57 @@
+// node tools/live.mjs [picture folder]   Plays with a real mouse and keyboard on the real clock and checks that every control does its job.
+import { withPage } from "./browser.mjs";
+const out = process.argv[2] ?? "shots/live";
+let bad = 0; const check = (name, ok, more = "") => { if (!ok) bad++; console.log(ok ? "ok  " : "FAIL", name, more); };
+await withPage("/?beach=marram&new", async (page) => {
+  const g = (js) => page.evaluate(`(() => { const { game, view, probe, renderer, sim, FLAG } = window.game; return ${js}; })()`), wait = (ms) => page.waitForTimeout(ms);
+  const at = (x, z) => page.evaluate(([x, z]) => { const g = window.game, v = g.view.camera.position.clone().set(x, 0.75, z).project(g.view.camera); return [(v.x * 0.5 + 0.5) * innerWidth, (0.5 - v.y * 0.5) * innerHeight]; }, [x, z]);
+  const drag = async (points, ms) => { const p = []; for (const q of points) p.push(await at(...q)); await page.mouse.move(...p[0]); await wait(120); await page.mouse.down(); for (const q of p.slice(1)) { await page.mouse.move(...q, { steps: 14 }); await wait(ms / p.length); } await page.mouse.up(); await wait(200); };
+  // the counter comes back from the graphics card, which takes a while on a busy machine
+  const settled = () => page.evaluate(async () => { const g = window.game; let same = 0, last = -1; for (let n = 0; n < 200 && same < 4; n++) { const s = g.probe.now.serial; while (g.probe.now.serial === s) await new Promise(requestAnimationFrame); const v = g.game.pail; same = v === last ? same + 1 : 0; last = v; } return last; });
+  const total = () => page.evaluate(async () => { const s = await window.game.sim.read(window.game.state.sand[0]); let h = 0, top = -9; for (let n = 0; n < s.length; n += 4) { h += s[n]; top = Math.max(top, s[n]); } return { h, top }; });
+  await wait(1200); const start = await total();
+  await page.click("[data-tool=dig]"); await drag([[12.6, 10.5], [13.4, 12], [12.6, 10.5], [13.4, 12]], 3000);
+  const pail = await settled(), dug = await total(); check("digging fills the pail", pail > 1, `pail ${pail.toFixed(1)}, left ${(await g("game.scoops")).toFixed(1)}`);
+  check("dug sand equals sand in the pail", Math.abs((start.h - dug.h) * 0.0025 / 0.12 - pail) < 0.15, ((start.h - dug.h) * 0.0025 / 0.12).toFixed(2));
+  await page.keyboard.press("z"); await wait(400); const undone = await total(); check("undo puts it back", Math.abs(undone.h - start.h) < 8 && await g("game.pail") < 0.05, (undone.h - start.h).toFixed(2));
+  await page.click("[data-tool=dig]"); await drag([[12.6, 10.5], [13.4, 12], [12.6, 10.5], [13.4, 12], [12.8, 13]], 7000); const full = await g("game.pail");
+  await page.keyboard.press("2"); await drag([[11.1, 7.4], [11.2, 8.2], [11.1, 9]], 1500); const poured = await g("game.pail"); check("piling empties it", poured < full - 1, `${full.toFixed(1)} to ${poured.toFixed(1)}`);
+  await page.click("[data-tool=smooth]"); await drag([[11.1, 7.4], [11.2, 8.2], [11.1, 9], [11.2, 8.2]], 1500);
+  await page.keyboard.press("4"); const tower = await at(10.9, 10.4), had = await settled(); await page.mouse.move(...tower); await wait(200); await page.mouse.click(...tower); await wait(500); const has = await settled();
+  check("a tower takes about its cost", had < 3.6 || Math.abs(had - has - 3.6) < 1.2, `${had.toFixed(1)} to ${has.toFixed(1)}`);
+  await page.mouse.move(700, 60); await page.screenshot({ path: `${out}-built.png` });
+  const turn = await g("view.want.turn"); await page.mouse.move(900, 300); await page.mouse.down({ button: "right" }); await page.mouse.move(980, 300, { steps: 5 }); await page.mouse.up({ button: "right" }); check("right drag turns the camera", Math.abs(await g("view.want.turn") - turn) > 0.1);
+  const far = await g("view.want.far"); await page.mouse.wheel(0, -300); await wait(100); check("wheel zooms", await g("view.want.far") < far); await page.mouse.wheel(0, 300);
+  const x = await g("view.want.x"); await page.keyboard.down("d"); await wait(300); await page.keyboard.up("d"); check("keys move the camera", Math.abs(await g("view.want.x") - x) > 0.3);
+  await page.evaluate(() => { window.game.game.tide = 7; }); const before = await total(); await page.click("#send"); await wait(300); check("send starts the tide", await g("game.phase") === "tide");
+  const frames = await page.evaluate(() => new Promise((done) => { const t = []; let last = performance.now(); const f = (now) => { t.push(now - last); last = now; t.length < 600 ? requestAnimationFrame(f) : done(t.slice(5).sort((a, b) => a - b)); }; requestAnimationFrame(f); }));
+  console.log(`     frame time over 10 s of tide: middle ${frames[frames.length >> 1].toFixed(1)} ms, slowest twentieth ${frames[Math.floor(frames.length * 0.95)].toFixed(1)} ms, pixel ratio ${await g("renderer.getPixelRatio()")}`);
+  await page.waitForFunction(() => window.game.game.phase !== "tide", null, { timeout: 45000 }); const end = await g("game.phase"); console.log("     ended as", end); await wait(500); await page.screenshot({ path: `${out}-end.png` });
+  if (end === "fell") { await wait(1400); check("the card shows", await page.isVisible("#card")); await page.click("[data-do=again]"); await wait(300); const back = await total(); check("retry brings the castle back", Math.abs(back.h - before.h) < 40 && Math.abs(back.top - before.top) < 0.1 && await g("game.phase") === "build", (back.h - before.h).toFixed(1)); check("retry gives back the scoops you had", await g("game.scoops") < 18.01, `${(await g("game.scoops")).toFixed(1)} left, pail ${(await g("game.pail")).toFixed(1)}`); }
+  await page.click("[data-do=fresh]"); await wait(300); await page.evaluate(() => { window.game.game.phase = "won"; window.game.game.tide = 5; }); await wait(3000); await page.screenshot({ path: `${out}-won.png` }); check("winning shows its card", await page.isVisible("[data-do=onward]")); await page.click("[data-do=onward]"); await wait(300);
+  check("keep going opens tide 6", await g("game.phase") === "build" && await g("game.tide") === 5 && await g("game.scoops") > 17.9 && !(await page.isVisible("#card")));
+  // free build borrows the beach and gives the game back untouched
+  await page.click("[data-tool=dig]"); await drag([[12.6, 10.5], [13.4, 12]], 1200); const mine = await total(), sand = await g("game.pail"), left = await g("game.scoops");
+  await page.click("[data-do=free]"); await wait(300); check("free build hides the flag", !(await g("window.game.flag.root.visible")) && await g("game.free"));
+  await page.click("[data-tide='2']"); check("free build lets you pick a tide", await g("game.tide") === 2);
+  await page.click("[data-tool=dig]"); await drag([[12.6, 10.5], [13.4, 12]], 1200); await page.click("[data-tool=pile]"); await drag([[11.1, 7.4], [11.2, 9]], 1200); await page.click("[data-do=free]"); await wait(500);
+  const mineAgain = await total(); check("leaving free build gives the game back", Math.abs(mineAgain.h - mine.h) < 8 && await g("game.tide") === 5 && Math.abs(await g("game.pail") - sand) < 0.1 && Math.abs(await g("game.scoops") - left) < 0.1, `${(mineAgain.h - mine.h).toFixed(2)}, pail ${(await g("game.pail")).toFixed(2)} was ${sand.toFixed(2)}`);
+  await page.click("[data-do=fresh]"); await wait(400); const again = await total(); check("start over is untouched", Math.abs(again.h - start.h) < 8 && await g("game.tide") === 0 && await g("game.pail") < 0.05, (again.h - start.h).toFixed(2));
+  await page.click("[data-do=undo]"); await wait(300); const saved = await total(); check("undo takes back starting over", Math.abs(saved.h - mine.h) < 8 && await g("game.tide") === 5 && Math.abs(await g("game.pail") - sand) < 0.1, (saved.h - mine.h).toFixed(2));
+  // a tower with an empty pail changes nothing, so it must not use up an undo
+  await page.click("[data-do=fresh]"); await wait(300); await page.click("[data-tool=dig]"); await drag([[12.6, 10.5], [13.4, 12]], 900); await page.keyboard.press("4"); await page.mouse.click(...await at(10.9, 10.4)); await wait(300); check("a refused tower says why", /tower/i.test(await page.innerText("#line"))); await page.keyboard.press("z"); await wait(300); check("undo skips clicks that did nothing", Math.abs((await total()).h - start.h) < 8);
+  // a press lands where the pointer is, even if it got there in the same moment
+  await page.keyboard.press("1"); const under = await at(12, 12); console.log("     before the view is reset that spot is under", await page.evaluate(([x, y]) => { const e = document.elementFromPoint(x, y); return e ? e.id || e.tagName : "nothing, it is off the screen"; }, under)); await page.keyboard.press("r"); await wait(1500);
+  const [ax, az] = await at(12, 4), [bx, bz] = await at(12, 12); await page.mouse.move(ax, az); await wait(200); await page.mouse.move(bx, bz); await page.mouse.down(); await page.waitForFunction(() => window.game.hand.spot, null, { timeout: 3000 }); await wait(500); await page.mouse.up(); await wait(200);
+  const cut = await page.evaluate(async () => { const g = window.game, s = await g.sim.read(g.state.sand[0]), h = (x, z) => s[(Math.floor(z / g.grid.DX) * g.grid.NX + Math.floor(x / g.grid.DX)) * 4], b = g.game.beach; const deep = (z0, z1) => { let d = 0; for (let x = 11; x < 13; x += 0.1) for (let z = z0; z < z1; z += 0.1) d = Math.max(d, b.ground(x, z) - h(x, z)); return +d.toFixed(3); }; return { there: deep(10.6, 13), between: deep(5.5, 9.5), before: deep(2.5, 5) }; });
+  check("a quick press digs only where it lands", cut.there > 0.1 && cut.between < 0.03 && cut.before < 0.03, JSON.stringify(cut));
+  // another beach and back, then a reload: the game must still be there
+  await wait(300); const kept = await total(), keptPail = await g("game.pail"); await page.keyboard.press("b"); await wait(400); await page.screenshot({ path: `${out}-beaches.png` }); await page.click("[data-beach=kettle]"); await page.waitForFunction(() => window.game.game.beach.id === "kettle" && !document.body.classList.contains("moving"), null, { timeout: 15000 }); await wait(900); await page.screenshot({ path: `${out}-kettle.png` });
+  check("another beach starts at its first tide", await g("game.tide") === 0 && await g("game.pail") < 0.05);
+  await page.evaluate(() => history.replaceState(null, "", "/")); await page.reload(); await page.waitForFunction(() => window.__ready === true, null, { timeout: 60000 }); check("a reload opens the last beach", await g("game.beach.id") === "kettle");
+  await page.evaluate(() => window.game.go(window.game.beaches[0])); await wait(600); const back = await total(); check("the first beach is as it was left", Math.abs(back.h - kept.h) < 25 && Math.abs(await g("game.pail") - keptPail) < 0.1, `${(back.h - kept.h).toFixed(1)}, pail ${(await g("game.pail")).toFixed(2)} was ${keptPail.toFixed(2)}`);
+  // the keyboard alone
+  await page.focus("[data-tool=pile]"); await page.keyboard.press("Enter"); check("Enter on a tool picks it and does not send the tide", await g("game.tool") === "pile" && await g("game.phase") === "build"); await page.keyboard.press("Tab"); await page.keyboard.press("Space"); check("Space presses a button", await g("game.tool") === "smooth");
+  await page.keyboard.press("h"); await wait(200); check("H opens the controls", await page.isVisible("#help")); await page.screenshot({ path: `${out}-help.png` }); await page.keyboard.press("Escape"); check("Escape closes them", !(await page.isVisible("#help")));
+}, { width: 1440, height: 900, scale: 2 });
+if (bad) process.exitCode = 1;
